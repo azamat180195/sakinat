@@ -18,6 +18,7 @@ Qanday ishlaydi:
   * Himoya: yuklanmagan kvadrat uchun eski fayllardagi masjidlar saqlanib qoladi; jami masjidlar 20% dan ko'p
     kamaysa — hech narsa yozilmaydi; qism masjidlari 20% dan ko'p kamaysa — o'sha qismning eski fayli qoladi.
   * Vaqt chegarasi (--budget-min): eng uzoq yangilanmagan kvadratlar birinchi; ulgurilmagani keyingi safar.
+    O'tgan safar masjid chiqmagan kvadrat (okean, Antarktida yaqini) EMPTY_RECHECK_DAYS kunda bir tekshiriladi.
   * Qoidalar ilova bilan bir xil: amenity=place_of_worship + religion=muslim yoki building=mosque; nom:
     name -> name:uz -> name:ru -> name:en -> "Nomsiz masjid"; xaroba/qurilish/tashlab ketilgan olinmaydi; 60 m ichidagi
     nusxalardan bittasi (nomlisi > bino konturi > nuqta).
@@ -46,6 +47,7 @@ TOP_BLOCK = 32
 TILE = 20
 LAT_MIN, LAT_MAX = -60, 80
 MIN_TILE = 2.5
+EMPTY_RECHECK_DAYS = 28
 OVERPASS = [
     "https://overpass-api.de/api/interpreter",
     # VK Maps instansi: 2026-12-01 da boshqalari band bo'lganda ko'p so'rovga javob bergan
@@ -290,12 +292,25 @@ def main():
     old_tiles = old_index.get("tiles", {})
     today = dt.date.today().isoformat()
 
+    def tile_info(t):
+        v = old_tiles.get(tile_key(t[0], t[1]))
+        if isinstance(v, dict):
+            return v.get("d", ""), v.get("n")
+        return (v or ""), None  # eski format: faqat sana
+
     tiles = [(s, w, s + TILE, w + TILE) for s in range(LAT_MIN, LAT_MAX, TILE) for w in range(-180, 180, TILE)]
     if a.box:
         bs, bw, bn, be = map(float, a.box.split(","))
         tiles = [(bs, bw, bn, be)]
+    else:
+        # Yaqinda bo'sh chiqqan kvadratlar (okean) har safar so'ralmaydi — serverlarga yuk va vaqt tejaladi
+        recheck = (dt.date.today() - dt.timedelta(days=EMPTY_RECHECK_DAYS)).isoformat()
+        quiet = [t for t in tiles if tile_info(t)[1] == 0 and tile_info(t)[0] > recheck]
+        tiles = [t for t in tiles if t not in quiet]
+        if quiet:
+            log(f"{len(quiet)} ta bo'sh kvadrat bu safar o'tkazib yuborildi (oxirgi tekshiruvdan {EMPTY_RECHECK_DAYS} kun o'tmagan)")
     # Eng uzoq yangilanmaganlar birinchi
-    tiles.sort(key=lambda t: (old_tiles.get(tile_key(t[0], t[1]), ""), t))
+    tiles.sort(key=lambda t: (tile_info(t)[0], t))
     fetcher = Fetcher(cache, time.time() + a.budget_min * 60)
     t_begin = time.time()
     elements_n = 0
@@ -314,7 +329,7 @@ def main():
             items.extend(its)
             failed.extend(f)
             if not f:
-                tiles_done[tile_key(t[0], t[1])] = today
+                tiles_done[tile_key(t[0], t[1])] = {"d": today, "n": len(its)}
             log(f"[{len(tiles_done)}/{len(tiles)}] {tile_key(t[0], t[1])}: {len(its)} masjid"
                 + (f", yuklanmagan {len(f)} bo'lak" if f else "") + f" ({(time.time() - t_begin) / 60:.0f} daq)")
 
